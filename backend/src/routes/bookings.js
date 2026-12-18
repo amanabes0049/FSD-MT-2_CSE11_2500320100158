@@ -1,0 +1,24 @@
+const router=require('express').Router();
+const Booking=require('../models/Booking'),Room=require('../models/Room'),Customer=require('../models/Customer');
+const valid=id=>typeof id==='string'&&/^[a-f\d]{24}$/i.test(id);
+const populate=q=>q.populate('customerId').populate('roomId');
+router.post('/',async(req,res,next)=>{try{
+ const {customerId,roomId,checkInDate,checkOutDate,numberOfGuests}=req.body;
+ if(!valid(customerId)||!valid(roomId))return res.status(400).json({message:'Valid customerId and roomId required'});
+ const [customer,room]=await Promise.all([Customer.findById(customerId),Room.findById(roomId)]);
+ if(!customer||!room)return res.status(404).json({message:'Customer or room not found'});
+ if(room.status!=='Available')return res.status(409).json({message:'Room is under maintenance'});
+ const start=new Date(checkInDate),end=new Date(checkOutDate),guests=Number(numberOfGuests);
+ if(!checkInDate||!checkOutDate||!Number.isFinite(+start)||!Number.isFinite(+end)||end<=start)return res.status(400).json({message:'Check-out must be after check-in'});
+ if(!Number.isInteger(guests)||guests<1||guests>room.capacity)return res.status(400).json({message:'Guest count exceeds room capacity or is invalid'});
+ const overlap=await Booking.exists({roomId,bookingStatus:'Confirmed',checkInDate:{$lt:end},checkOutDate:{$gt:start}});
+ if(overlap)return res.status(409).json({message:'Room already booked for these dates'});
+ const totalAmount=Math.round(Math.ceil((end-start)/86400000)*room.pricePerNight*100)/100;
+ const data=await Booking.create({customerId,roomId,checkInDate:start,checkOutDate:end,numberOfGuests:guests,totalAmount});
+ res.status(201).json({data});
+}catch(e){next(e)}});
+router.get('/',async(req,res,next)=>{try{res.json({data:await populate(Booking.find().sort({bookingDate:-1}))})}catch(e){next(e)}});
+router.get('/customer/:customerId',async(req,res,next)=>{try{if(!valid(req.params.customerId))return res.status(400).json({message:'Invalid customer ID'});res.json({data:await populate(Booking.find({customerId:req.params.customerId}))})}catch(e){next(e)}});
+router.get('/:id',async(req,res,next)=>{try{if(!valid(req.params.id))return res.status(400).json({message:'Invalid booking ID'});const data=await populate(Booking.findById(req.params.id));data?res.json({data}):res.status(404).json({message:'Booking not found'})}catch(e){next(e)}});
+router.put('/:id/cancel',async(req,res,next)=>{try{if(!valid(req.params.id))return res.status(400).json({message:'Invalid booking ID'});const data=await Booking.findByIdAndUpdate(req.params.id,{bookingStatus:'Cancelled'},{new:true});data?res.json({data}):res.status(404).json({message:'Booking not found'})}catch(e){next(e)}});
+module.exports=router;
